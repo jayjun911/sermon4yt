@@ -98,13 +98,46 @@ def load_bible_db(path: str) -> dict:
     return db
 
 
-def get_bible_passage(db: dict, book_kor: str, chapter: int,
-                      v_start: int, v_end: int) -> str:
+def get_bible_passage(db: dict, book_kor: str, c_start: int, v_start: int,
+                      c_end: int | None = None, v_end: int | None = None) -> str:
+    """
+    Retrieve Bible passage from db.
+    Supports single chapter (c_start == c_end) or multi-chapter ranges (c_start < c_end).
+    Backward-compatible with legacy call: get_bible_passage(db, book_kor, chapter, v_start, v_end)
+    """
+    if c_end is not None and v_end is None:
+        # Legacy positional call: (db, book_kor, chapter, v_start, v_end)
+        v_end = c_end
+        c_end = c_start
+    elif c_end is None:
+        c_end = c_start
+        v_end = v_start
+
     abbrev = KOR_TO_ABBREV.get(book_kor)
     if not abbrev:
+        abbrev = KOR_TO_ABBREV.get(re.sub(r"\s+", "", book_kor))
+    if not abbrev or abbrev not in db:
         return ""
-    ch_data = db.get(abbrev, {}).get(chapter, {})
-    lines = [f"{v} {ch_data[v]}" for v in range(v_start, v_end + 1) if v in ch_data]
+
+    lines = []
+    is_multi_chapter = (c_start != c_end)
+    unit = "편" if book_kor == "시편" else "장"
+
+    for ch in range(c_start, c_end + 1):
+        ch_data = db[abbrev].get(ch, {})
+        if not ch_data:
+            continue
+        max_v = max(ch_data.keys())
+        s_v = v_start if ch == c_start else 1
+        e_v = (v_end if v_end and v_end > 0 else max_v) if ch == c_end else max_v
+
+        for v in range(s_v, e_v + 1):
+            if v in ch_data:
+                if is_multi_chapter and v == s_v:
+                    lines.append(f"[{ch}{unit}] {v} {ch_data[v]}")
+                else:
+                    lines.append(f"{v} {ch_data[v]}")
+
     return "\n".join(lines)
 
 
@@ -161,6 +194,11 @@ def parse_filename(stem: str) -> tuple[str, str, str, str]:
          verses_str: '10-18절'
          title: '영원한 하나님의 약속'
          normalized_stem: '영원한 하나님의 약속 (시편 132편 10-18절) [2010-05-27]'
+      '경건의 비밀 (디모데전서 03장 14절- 4장 5절) 2004-09-12'
+      -> book_ch: '디모데전서 3장'
+         verses_str: '14절- 4장 5절'
+         title: '경건의 비밀'
+         normalized_stem: '경건의 비밀 (디모데전서 3장 14절- 4장 5절) [2004-09-12]'
     """
     stem = stem.strip()
     date_str = ""
@@ -188,27 +226,58 @@ def parse_filename(stem: str) -> tuple[str, str, str, str]:
         else:
             raw_scripture = stem
 
-    # Extract book/chapter and verses from raw_scripture
-    sm = re.match(r"^(.*?\d+\s*[장편])\s*(.+)?$", raw_scripture)
-    if sm:
-        raw_book_ch = sm.group(1).strip()
-        verses_str = (sm.group(2) or "").strip()
-    else:
-        raw_book_ch = raw_scripture
-        verses_str = ""
+    raw_scripture = raw_scripture.strip()
 
-    # Parse book name, chapter number, unit (장 or 편)
-    bm = re.match(r"^(.*?)\s*(\d+)\s*([장편])$", raw_book_ch)
-    if bm:
-        book_kor = bm.group(1).strip()
-        chapter = int(bm.group(2))
+    # Check for cross-chapter scripture first
+    # e.g. "디모데전서 03장 14절- 4장 5절", "디모데전서 3:14~4:5", "사사기 11:29~12:15"
+    m_cross = re.match(
+        r"^([가-힣\s]+?)\s*(\d+)\s*(?:[장편]|[:：])\s*(\d+)?\s*(?:절)?\s*[-~～–]\s*(\d+)\s*(?:[장편]|[:：])\s*(\d+)\s*(?:절)?$",
+        raw_scripture
+    )
+    if m_cross:
+        book_kor = m_cross.group(1).strip()
+        c1 = int(m_cross.group(2))
+        v1 = m_cross.group(3) or "1"
+        c2 = int(m_cross.group(4))
+        v2 = m_cross.group(5)
         unit = "편" if book_kor == "시편" else "장"
-        book_ch = f"{book_kor} {chapter}{unit}"
+        book_ch = f"{book_kor} {c1}{unit}"
+        verses_str = f"{int(v1)}절- {c2}{unit} {int(v2)}절"
     else:
-        book_kor = ""
-        chapter = 0
-        unit = "장"
-        book_ch = raw_book_ch
+        # Check colon format for single chapter e.g. "로마서 8:28", "로마서 8:28~30"
+        m_colon = re.match(
+            r"^([가-힣\s]+?)\s*(\d+)\s*[:：]\s*(\d+)(?:\s*(?:절)?\s*[-~～–]\s*(\d+))?\s*(?:절)?$",
+            raw_scripture
+        )
+        if m_colon:
+            book_kor = m_colon.group(1).strip()
+            ch = int(m_colon.group(2))
+            v1 = int(m_colon.group(3))
+            v2 = int(m_colon.group(4)) if m_colon.group(4) else None
+            unit = "편" if book_kor == "시편" else "장"
+            book_ch = f"{book_kor} {ch}{unit}"
+            verses_str = f"{v1}-{v2}절" if v2 and v2 != v1 else f"{v1}절"
+        else:
+            # Standard single chapter: "창세기 02장 1-14절"
+            sm = re.match(r"^(.*?\d+\s*[장편])\s*(.+)?$", raw_scripture)
+            if sm:
+                raw_book_ch = sm.group(1).strip()
+                verses_str = (sm.group(2) or "").strip()
+            else:
+                raw_book_ch = raw_scripture
+                verses_str = ""
+
+            bm = re.match(r"^(.*?)\s*(\d+)\s*([장편])$", raw_book_ch)
+            if bm:
+                book_kor = bm.group(1).strip()
+                chapter = int(bm.group(2))
+                unit = "편" if book_kor == "시편" else "장"
+                book_ch = f"{book_kor} {chapter}{unit}"
+            else:
+                book_kor = ""
+                chapter = 0
+                unit = "장"
+                book_ch = raw_book_ch
 
     # Standard scripture format
     if book_ch:
@@ -233,21 +302,64 @@ def parse_filename(stem: str) -> tuple[str, str, str, str]:
     return book_ch, verses_str, title, normalized_stem
 
 
-def parse_scripture_ref(book_ch: str, verses_str: str) -> tuple[str, int, int, int]:
-    """("창세기 02장", "1-14절") -> ("창세기", 2, 1, 14)"""
-    m = re.match(r"^(.*?)\s*(\d+)[장편]$", book_ch)
-    if not m:
-        return "", 0, 0, 0
-    book_kor = m.group(1).strip()
-    chapter  = int(m.group(2))
-    vm = re.match(r"(\d+)[-~](\d+)(?:절)?", verses_str)
-    if vm:
-        return book_kor, chapter, int(vm.group(1)), int(vm.group(2))
-    vm = re.match(r"(\d+)(?:절)?", verses_str)
-    if vm:
-        v = int(vm.group(1))
-        return book_kor, chapter, v, v
-    return book_kor, chapter, 0, 0
+def parse_scripture_ref(book_ch: str, verses_str: str) -> tuple[str, int, int, int, int]:
+    """
+    Parse scripture reference into (book_kor, c_start, v_start, c_end, v_end).
+    Examples:
+      ("창세기 02장", "1-14절") -> ("창세기", 2, 1, 2, 14)
+      ("디모데전서 3장", "14절- 4장 5절") -> ("디모데전서", 3, 14, 4, 5)
+      ("디모데 전서 05장", "8절") -> ("디모데 전서", 5, 8, 5, 8)
+    """
+    full = f"{book_ch} {verses_str}".strip()
+    full = re.sub(r"\s+", " ", full)
+
+    # 1. Cross-chapter pattern: "디모데전서 3장 14절- 4장 5절", "사사기 11:29~12:15"
+    m_cross = re.match(
+        r"^([가-힣\s]+?)\s*(\d+)\s*(?:[장편]|[:：])\s*(\d+)?\s*(?:절)?\s*[-~～–]\s*(\d+)\s*(?:[장편]|[:：])\s*(\d+)\s*(?:절)?$",
+        full
+    )
+    if m_cross:
+        book_kor = m_cross.group(1).strip()
+        c1 = int(m_cross.group(2))
+        v1 = int(m_cross.group(3)) if m_cross.group(3) else 1
+        c2 = int(m_cross.group(4))
+        v2 = int(m_cross.group(5))
+        return book_kor, c1, v1, c2, v2
+
+    # 2. Single chapter range: "창세기 2장 1-14절", "시편 132편 10-18절", "창세기 2:1-14"
+    m_range = re.match(
+        r"^([가-힣\s]+?)\s*(\d+)\s*(?:[장편]|[:：])\s*(\d+)\s*(?:절)?\s*[-~～–]\s*(\d+)\s*(?:절)?$",
+        full
+    )
+    if m_range:
+        book_kor = m_range.group(1).strip()
+        c = int(m_range.group(2))
+        v1 = int(m_range.group(3))
+        v2 = int(m_range.group(4))
+        return book_kor, c, v1, c, v2
+
+    # 3. Single verse: "디모데전서 5장 8절", "창세기 1:1"
+    m_single = re.match(
+        r"^([가-힣\s]+?)\s*(\d+)\s*(?:[장편]|[:：])\s*(\d+)\s*(?:절)?$",
+        full
+    )
+    if m_single:
+        book_kor = m_single.group(1).strip()
+        c = int(m_single.group(2))
+        v = int(m_single.group(3))
+        return book_kor, c, v, c, v
+
+    # 4. Whole chapter: "디모데전서 5장"
+    m_chap = re.match(
+        r"^([가-힣\s]+?)\s*(\d+)\s*[장편]$",
+        full
+    )
+    if m_chap:
+        book_kor = m_chap.group(1).strip()
+        c = int(m_chap.group(2))
+        return book_kor, c, 1, c, 0
+
+    return "", 0, 0, 0, 0
 
 
 # ── Frame rendering ────────────────────────────────────────────────────────────
@@ -356,11 +468,12 @@ def convert(mp3: Path, mp4: Path, bg_path: str | None, bible_db: dict, repeat: i
     book_ch, verses_str, title, _ = parse_filename(mp3.stem)
     bible_text = ""
     if bible_db:
-        book_kor, chapter, v_start, v_end = parse_scripture_ref(book_ch, verses_str)
+        book_kor, c_start, v_start, c_end, v_end = parse_scripture_ref(book_ch, verses_str)
         if book_kor and v_start:
-            bible_text = get_bible_passage(bible_db, book_kor, chapter, v_start, v_end)
+            bible_text = get_bible_passage(bible_db, book_kor, c_start, v_start, c_end, v_end)
             if not bible_text:
-                print(f"  [warn] No verses found for {book_kor} {chapter}:{v_start}-{v_end}")
+                ref_str = f"{c_start}:{v_start}-{v_end}" if c_start == c_end else f"{c_start}:{v_start}-{c_end}:{v_end}"
+                print(f"  [warn] No verses found for {book_kor} {ref_str}")
 
     img = make_frame(book_ch, verses_str, title, bg_path, bible_text)
 
@@ -368,6 +481,16 @@ def convert(mp3: Path, mp4: Path, bg_path: str | None, bible_db: dict, repeat: i
         tmp_path = tmp.name
     try:
         img.save(tmp_path, "PNG")
+        # Probe MP3 duration to avoid ffmpeg -loop 1 stillimage buffer overrun (~80s blank tail)
+        probe_cmd = [imageio_ffmpeg.get_ffmpeg_exe(), "-i", str(mp3)]
+        probe_res = subprocess.run(probe_cmd, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+        dur_match = re.search(r"Duration:\s*(\d+):(\d+):(\d+\.\d+)", probe_res.stderr)
+        duration_args = []
+        if dur_match:
+            h, m, s = dur_match.groups()
+            dur_sec = (int(h) * 3600 + int(m) * 60 + float(s)) * repeat
+            duration_args = ["-t", f"{dur_sec:.3f}"]
+
         audio_args = ["-stream_loop", str(repeat - 1)] if repeat > 1 else []
         cmd = [
             imageio_ffmpeg.get_ffmpeg_exe(), "-y",
@@ -375,6 +498,7 @@ def convert(mp3: Path, mp4: Path, bg_path: str | None, bible_db: dict, repeat: i
             "-i", tmp_path,
             *audio_args,
             "-i", str(mp3),
+            *duration_args,
             "-c:v", "libx264", "-preset", "slow", "-tune", "stillimage",
             "-c:a", "aac", "-b:a", "192k",
             "-pix_fmt", "yuv420p",
@@ -465,9 +589,9 @@ def main():
             try:
                 bible_text = ""
                 if bible_db:
-                    book_kor, chapter, v_start, v_end = parse_scripture_ref(book_ch, verses_str)
+                    book_kor, c_start, v_start, c_end, v_end = parse_scripture_ref(book_ch, verses_str)
                     if book_kor and v_start:
-                        bible_text = get_bible_passage(bible_db, book_kor, chapter, v_start, v_end)
+                        bible_text = get_bible_passage(bible_db, book_kor, c_start, v_start, c_end, v_end)
                 img = make_frame(book_ch, verses_str, title, args.bg, bible_text)
                 img.save(out_path, "PNG")
                 print(f"  [saved] {out_path}")

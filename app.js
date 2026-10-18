@@ -518,7 +518,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (sermon.scripture_text) {
       const lines = sermon.scripture_text.split('\n');
       const htmlInline = lines.map(line => {
-        const m = line.match(/^(\d+절)\s*(.*)$/);
+        const m = line.match(/^(\d+장\s*\d+절|\d+절|\[\d+장\]\s*\d+|\d+)\s*(.*)$/);
         if (m) {
           return `<span class="verse-num">${escapeHtml(m[1])}</span>${escapeHtml(m[2])}`;
         }

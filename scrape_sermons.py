@@ -162,19 +162,36 @@ def is_search_query(spec: str) -> bool:
 
 
 def format_scripture(raw: str) -> str:
-    """'에베소서 4 : 1 ~ 6'  ->  '에베소서 4장 1-6절'"""
+    """'에베소서 4 : 1 ~ 6'  ->  '에베소서 4장 1-6절'
+       '디모데전서 3:14~4:5'  ->  '디모데전서 03장 14절- 4장 5절'
+    """
     raw = raw.strip()
-    # book chapter : verse ~ verse
+    # 1. Cross-chapter: '디모데전서 3:14~4:5' -> '디모데전서 03장 14절- 4장 5절'
+    m_cross = re.match(
+        r"^([가-힣\s]+?)\s*(\d+)\s*(?:[장편]|[:：])\s*(\d+)?\s*(?:절)?\s*[~～\-]\s*(\d+)\s*(?:[장편]|[:：])\s*(\d+)\s*(?:절)?",
+        raw
+    )
+    if m_cross:
+        book = m_cross.group(1).strip()
+        ch1 = int(m_cross.group(2))
+        v1 = m_cross.group(3) or "1"
+        ch2 = int(m_cross.group(4))
+        v2 = m_cross.group(5)
+        unit1 = "편" if book == "시편" else "장"
+        unit2 = "편" if book == "시편" else "장"
+        return f"{book} {ch1:02d}{unit1} {int(v1)}절- {ch2}{unit2} {int(v2)}절"
+
+    # 2. book chapter : verse ~ verse
     m = re.match(r"^([가-힣\s]+?)\s+(\d+)\s*[:：]\s*(\d+)\s*[~～\-]\s*(\d+)", raw)
     if m:
         book, ch, v1, v2 = m.group(1).strip(), m.group(2), m.group(3), m.group(4)
         return f"{book} {int(ch):02d}장 {v1}-{v2}절"
-    # book chapter : verse  (single verse)
+    # 3. book chapter : verse  (single verse)
     m = re.match(r"^([가-힣\s]+?)\s+(\d+)\s*[:：]\s*(\d+)", raw)
     if m:
         book, ch, v = m.group(1).strip(), m.group(2), m.group(3)
         return f"{book} {int(ch):02d}장 {v}절"
-    # book chapter only
+    # 4. book chapter only
     m = re.match(r"^([가-힣\s]+?)\s+(\d+)", raw)
     if m:
         book, ch = m.group(1).strip(), m.group(2)

@@ -81,13 +81,23 @@ function parseScriptureQuery(scriptureStr) {
   const rest = mBook[2].trim();
   const book = BOOK_ALIASES[bookRaw] || bookRaw;
 
+  // Extract Cross-Chapter (e.g. '3:14~4:5', '03장 14절- 4장 5절')
+  const mCross = rest.match(/(\d+)\s*[\:장]\s*(\d+)\s*(?:절)?\s*[\~–\-]\s*(\d+)\s*[\:장]\s*(\d+)\s*(?:절)?/);
+  if (mCross) {
+    const chap1 = parseInt(mCross[1], 10);
+    const startVer = parseInt(mCross[2], 10);
+    const chap2 = parseInt(mCross[3], 10);
+    const endVer = parseInt(mCross[4], 10);
+    return { book, chap: chap1, startVer, endChap: chap2, endVer };
+  }
+
   // Extract Chapter and Verses (e.g., '1:1~10', '4 : 16~26', '1:1-10', '4장 16절~26절')
   const mRange = rest.match(/(\d+)\s*[\:장]\s*(\d+)(?:\s*[\~–\-절]\s*(\d+))?/);
   if (mRange) {
     const chap = parseInt(mRange[1], 10);
     const startVer = parseInt(mRange[2], 10);
     const endVer = mRange[3] ? parseInt(mRange[3], 10) : startVer;
-    return { book, chap, startVer, endVer };
+    return { book, chap, startVer, endChap: chap, endVer };
   }
 
   return null;
@@ -104,13 +114,20 @@ function main() {
     const parsed = parseScriptureQuery(scripture);
 
     if (parsed) {
-      const { book, chap, startVer, endVer } = parsed;
+      const { book, chap, startVer, endChap, endVer } = parsed;
       const passageLines = [];
 
-      for (let v = startVer; v <= endVer; v++) {
-        const key = `${book}_${chap}_${v}`;
-        if (verses.has(key)) {
-          passageLines.push(`${v}절 ${verses.get(key)}`);
+      for (let c = chap; c <= endChap; c++) {
+        const sV = (c === chap) ? startVer : 1;
+        const eV = (c === endChap) ? endVer : 150;
+        for (let v = sV; v <= eV; v++) {
+          const key = `${book}_${c}_${v}`;
+          if (verses.has(key)) {
+            const prefix = (chap !== endChap) ? `${c}장 ${v}절 ` : `${v}절 `;
+            passageLines.push(`${prefix}${verses.get(key)}`);
+          } else if (c !== endChap && v > 1) {
+            break;
+          }
         }
       }
 

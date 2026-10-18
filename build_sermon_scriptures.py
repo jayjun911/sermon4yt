@@ -115,7 +115,7 @@ def parse_scripture_ranges(scripture_str: str, bible_db: dict) -> list[str]:
     book_db = bible_db[abbrev]
     lines = []
 
-    m_cross = re.match(r"^(\d+)\s*[:장]\s*(\d+)\s*[~\-–]\s*(\d+)\s*[:장]\s*(\d+)$", rest)
+    m_cross = re.match(r"^(\d+)\s*[:장]\s*(\d+)\s*(?:절)?\s*[~\-–]\s*(\d+)\s*[:장]\s*(\d+)\s*(?:절)?$", rest)
     if m_cross:
         c1, v1, c2, v2 = map(int, m_cross.groups())
         for c in range(c1, c2 + 1):
@@ -128,7 +128,7 @@ def parse_scripture_ranges(scripture_str: str, bible_db: dict) -> list[str]:
                         lines.append(f"{c}장 {v}절  {c_verses[v]}")
         return lines
 
-    m_range = re.match(r"^(\d+)\s*[:장]\s*(\d+)(?:\s*[~\-–]\s*(\d+))?$", rest)
+    m_range = re.match(r"^(\d+)\s*[:장]\s*(\d+)\s*(?:절)?(?:\s*[~\-–]\s*(\d+)\s*(?:절)?)?$", rest)
     if m_range:
         ch = int(m_range.group(1))
         v1 = int(m_range.group(2))
